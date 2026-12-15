@@ -186,12 +186,52 @@ function animFx(dt,now){
   exo.ar.geometry.attributes.position.needsUpdate=true;
   for(let k=0;k<6;k++){const p=exo.g.localToWorld(exo.pts[(Math.random()*8)|0].clone());spark(p.x,p.y,p.z,p.x,p.y-1,p.z,Math.random()<.5?CY:new THREE.Color(0xffffff),9)}
 }
-const INVITE='https://claude.ai/artifact/AJXbZTKQcrCxCMCb69FpUw';
+const INVITE=typeof claude!=='undefined'?'https://claude.ai/artifact/AJXbZTKQcrCxCMCb69FpUw':location.href;
 function startMission(){if(hostFlag&&G.ph===0){G.ph=1;G.cd=5}}
 async function share(){let ok=false;
   try{await navigator.clipboard.writeText(INVITE);ok=true}catch(e){try{const t=document.createElement('textarea');t.value=INVITE;t.style.cssText='position:fixed;opacity:0';document.body.appendChild(t);t.select();ok=document.execCommand('copy');t.remove()}catch(e2){}}
   $('sh').textContent=ok?'LINK COPIED - SEND IT TO UP TO 9 UNITS':'COPY THIS LINK: '+INVITE;setTimeout(()=>$('sh').textContent='SHARE LINK',ok?3000:12000)}
 $('sh').addEventListener('click',e=>{e.stopPropagation();share()});$('bs').addEventListener('click',()=>startMission());
+/*NET*/
+// Off-platform co-op: same room interface as the Claude runtime, built on PeerJS (WebRTC). First visitor hosts; the rest join.
+function netRoom(){return new Promise(done=>{
+  let ready=false;const fin=r=>{if(!ready){ready=true;done(r)}};setTimeout(()=>fin(null),9000);
+  const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';sc.onerror=()=>fin(null);
+  sc.onload=()=>{
+    const hs=[...(location.host+location.pathname)].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7).toString(36);
+    const RID='agauss-'+(location.hash.slice(1).replace(/\W/g,'')||'main')+'-'+hs;
+    const T=new Map(),mem=new Map(),sent=new Map(),conns=new Map(),mine={};let gone=[];
+    let peer=null,myId=null,isH=false,hc=null,seq=0,iv=null,lostF=0;
+    const room={
+      peers(){const out=[];let me=false;for(const e of(isH?mem:T).values()){const s=e.id===myId;if(s)me=true;out.push({kind:'viewer',peer:e.id,sameTab:s,presence:e.pr})}
+        if(!me&&myId)out.push({kind:'viewer',peer:myId,sameTab:true,presence:Object.assign({},mine,{t:1e17})});return out},
+      presence(o){const{t,...r}=o;Object.assign(mine,r);if(isH){const e=mem.get(myId);if(e)Object.assign(e.pr,r)}else if(hc&&hc.open)hc.send({p:r});return Promise.resolve()}};
+    const full=()=>[...mem.values()].map(e=>({id:e.id,o:e.ord,p:e.pr}));
+    const tick=()=>{const d=[];for(const e of mem.values()){let sm=sent.get(e.id);if(!sm){sm={};sent.set(e.id,sm)}const p={};let n=0;
+      for(const k in e.pr){const j=JSON.stringify(e.pr[k]);if(sm[k]!==j){sm[k]=j;p[k]=e.pr[k];n++}}if(n)d.push({id:e.id,o:e.ord,p})}
+      if(d.length||gone.length){const m={d,g:gone};gone=[];conns.forEach(c=>c.open&&c.send(m))}};
+    const hostInit=()=>{isH=true;seq=0;mem.clear();sent.clear();mem.set(myId,{id:myId,ord:0,pr:Object.assign({},mine,{t:0})});
+      peer.on('connection',c=>{
+        c.on('open',()=>{if(conns.size>=14){c.close();return}conns.set(c.peer,c);mem.set(c.peer,{id:c.peer,ord:++seq,pr:{t:seq}});c.send({f:1,d:full()})});
+        c.on('data',m=>{const e=mem.get(c.peer);if(e&&m&&m.p){const{t,...r}=m.p;Object.assign(e.pr,r)}});
+        c.on('close',()=>{conns.delete(c.peer);if(mem.delete(c.peer)){sent.delete(c.peer);gone.push(c.peer)}});c.on('error',()=>{})});
+      clearInterval(iv);iv=setInterval(tick,70)};
+    const lost=()=>{if(isH||lostF)return;lostF=1;hc=null;const o=(T.get(myId)||{ord:5}).ord;T.clear();try{peer.destroy()}catch(e){}peer=null;setTimeout(()=>{lostF=0;start()},o*400+Math.random()*300)};
+    const clientInit=()=>{isH=false;T.clear();const c=peer.connect(RID,{reliable:true,serialization:'json'});hc=c;
+      c.on('open',()=>{c.send({p:mine});fin(room)});
+      c.on('data',m=>{if(m.f)T.clear();for(const d of m.d||[]){let e=T.get(d.id);if(!e){e={id:d.id,ord:d.o,pr:{}};T.set(d.id,e)}e.ord=d.o;Object.assign(e.pr,d.p)}for(const g of m.g||[])T.delete(g)});
+      c.on('close',lost);c.on('error',lost)};
+    const start=()=>{const p=new Peer(RID);peer=p;
+      p.on('open',id=>{myId=id;hostInit();fin(room)});
+      p.on('error',e=>{if(e.type!=='unavailable-id'){fin(null);return}
+        try{p.destroy()}catch(x){}const q=new Peer();peer=q;q.on('open',id=>{myId=id;clientInit()});
+        q.on('error',e2=>{if(e2.type==='peer-unavailable'){try{q.destroy()}catch(x){}setTimeout(start,2000)}else fin(null)})})};
+    addEventListener('beforeunload',()=>{try{peer&&peer.destroy()}catch(e){}});
+    start();
+  };
+  document.head.appendChild(sc);
+})}
+/*END*/
 function syncEnemies(s){
   const seen=new Set();
   if(s)for(const q of s.split(';')){const a=q.split(':').map(Number);if(a.length<4||a.some(isNaN))continue;seen.add(a[0]);
@@ -376,7 +416,7 @@ function frame(now){
 }
 newWorld();requestAnimationFrame(loop);
 setInterval(()=>{if(!document.hidden)return;const n=performance.now();let c=0;while(last<n&&c++<40)frame(Math.min(last+50,n))},500);
-(async()=>{try{room=typeof claude!=='undefined'?await claude.use('room'):null}catch(e){room=null}if(room){room.presence({t:joinT}).catch(()=>{});$('rm').textContent='CO-OP ONLINE'}})();
+(async()=>{try{room=typeof claude!=='undefined'?await claude.use('room'):await netRoom()}catch(e){room=null}if(room){room.presence({t:joinT}).catch(()=>{});$('rm').textContent='CO-OP ONLINE'}})();
 </script>
 </body>
 </html>
